@@ -32,6 +32,8 @@ running/inspecting the app in a browser for a UI check (→ agy or Sonnet with w
 | 1–20 line mechanical change, rename, copy edit, config value, add a test case from a spec | agy Hydrogen (`--model gemini-4-hydrogen-medium`) |
 | Bounded feature/UI from an exact spec, scaffolding, boilerplate, bulk edits | agy Neon (default, `gemini-4-neon-medium`) |
 | Hard multi-file / backend work, refactor, migration, test suite, or Neon failed twice (Carbon holds the Codex tier, user 2026-12-01) | agy Carbon (`--tier carbon`, effort scaled to complexity; Carbon tops at high) |
+| Judgment-heavy edit or review you would give a Sonnet subagent, or Gemini quota exhausted | agy Claude Sonnet 5.5 (`--tier sonnet`, separate quota from Gemini) |
+| Hardest reasoning / architecture-level implementation, or Carbon failed twice | agy Claude Opus 5.5 (`--tier opus`, tops out at high) |
 | Ambiguous bug, security/auth, data-model judgment, big-diff review, Carbon failed twice | Sonnet high |
 | Architecture, trade-offs, the plan itself, final verdict | Opus |
 
@@ -55,6 +57,7 @@ Only exception: the user explicitly says "do it yourself" for that change.
 | Sonnet 5.5 | `Agent` tool, `model: "sonnet"`, `effort` scaled to complexity | medium → high → xhigh/max | tricky bugs, reviewing large diffs (>300 lines), security-sensitive code, rescue of a failed Codex/agy task |
 | Codex (UNAVAILABLE since 2026-12-01: gpt-6.1-sol not allowed; `--to codex` auto-reroutes to agy Carbon, `--force-codex` overrides) | `orch.mjs dispatch --to codex` | scale with complexity, no cap | multi-file features, backend/API/DB, test suites, refactors, migrations |
 | agy Gemini 4: Hydrogen (quick) → Neon (≈Opus, default) → Carbon (≈Fable, strongest). NEVER Argon. | `orch.mjs dispatch --to agy [--tier hydrogen|neon|carbon --effort low|medium|high]` | neon-medium default; hydrogen-medium for tiny edits; carbon-medium/high for hard work | small bounded tasks with an exact spec: scaffolding, boilerplate, wiring, copy changes, bulk mechanical edits, UI from a precise spec |
+| agy Claude 5.5 (Sonnet, Opus) served through agy: own quota, so it keeps working when every Gemini tier is out | `orch.mjs dispatch --to agy --tier sonnet|opus --effort low|medium|high` | scaled to complexity (max high) | judgment-heavy work, and automatic fallback: on a Gemini quota hit orch retries carbon→opus and hydrogen/neon→sonnet at the same effort, then routes Gemini requests to Claude for the 5h cooldown (`--force-model` opts out) |
 
 Rules of thumb:
 - If you cannot write acceptance criteria an idiot could check, it is not an agy task.
@@ -95,7 +98,7 @@ Verdict → `orch.mjs task set T3 done|rework --note "..."`.
 
 ## 5. Rework / escalate
 - Small fix: `dispatch ... --resume-last` (codex: prefer `--session <id>` from the RUN line) with a delta brief listing exact defects.
-- Same tier fails twice → escalate one tier up (hydrogen → neon → carbon → sonnet; codex sits beside carbon only if it works again). Don't loop a dumb model.
+- Same tier fails twice → escalate one tier up (hydrogen → neon → carbon → agy opus → Sonnet subagent; codex sits beside carbon only if it works again). Don't loop a dumb model.
 - Bad behaviour seen → run the `slop-review` skill's incident step (log + tighten guardrails).
 
 ## 6. Land

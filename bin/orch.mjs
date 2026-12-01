@@ -4,7 +4,7 @@
 // dashboard, Neon->Hydrogen quota fallback with a cooldown, compact stdout for the orchestrator.
 //
 //   node orch.mjs dispatch --to agy|codex --task "title" --brief file --cd repo [--tid T1]
-//        [--model m | --tier hydrogen|neon|carbon] [--effort e] [--read-only] [--resume-last] [--session id] [--timeout 45m]
+//        [--model m | --tier hydrogen|neon|carbon|sonnet|opus] [--effort e] [--read-only] [--resume-last] [--session id] [--timeout 45m]
 //   node orch.mjs log --type note|start|end|review|incident --agent opus|sonnet|codex|agy --task "..." [--status s] [--summary "..."] [--tid T1]
 //   node orch.mjs task add T1 "title" [--owner codex]   |   node orch.mjs task set T1 <status> [--note "..."]
 //   node orch.mjs milestone "name"                       |   node orch.mjs status
@@ -32,13 +32,24 @@ const PREAMBLE = {
   codex: join(ROOT, "guardrails/codex-rules.md"),
 };
 // agy tiers (user, 2026-12-01): hydrogen = quick, neon = Opus-class default, carbon = Fable-class strongest. NEVER argon.
-const AGY_TIERS = ["hydrogen", "neon", "carbon"];
+// Gemini tiers + Claude models served through agy (separate quota from Gemini; verified 2026-12-01).
+const GEMINI_TIERS = ["hydrogen", "neon", "carbon"];
+const CLAUDE_TIERS = ["sonnet", "opus"];
+const AGY_TIERS = [...GEMINI_TIERS, ...CLAUDE_TIERS];
 // No effort caps (user, 2026-12-01): scale effort with task complexity. Order = weakest -> strongest.
 const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"];
 // Efforts each agy tier actually ships (`agy models`, 2026-12-01). A request above a tier's top uses its top.
-const AGY_TIER_EFFORTS = { hydrogen: ["low", "medium", "high", "xhigh"], neon: ["low", "medium", "high", "xhigh"], carbon: ["low", "medium", "high"] };
+const AGY_TIER_EFFORTS = { hydrogen: ["low", "medium", "high", "xhigh"], neon: ["low", "medium", "high", "xhigh"], carbon: ["low", "medium", "high"], sonnet: ["low", "medium", "high"], opus: ["low", "medium", "high"] };
+const tierModelId = (tier, eff) => (CLAUDE_TIERS.includes(tier) ? `claude-${tier}-5-5-${eff}` : `gemini-4-${tier}-${eff}`);
+const isGemini = (model) => /^gemini-/i.test(model);
+// Gemini quota is account-wide (all tiers die together), so fall back to Claude-in-agy, not a lower Gemini tier.
+// carbon -> opus, hydrogen/neon -> sonnet; keep the effort (Claude tops out at high).
+function claudeFallbackFor(model) {
+  const eff = /-(low|medium|high|xhigh|max)$/i.exec(model)?.[1]?.toLowerCase() || "medium";
+  const capped = EFFORT_ORDER.indexOf(eff) > EFFORT_ORDER.indexOf("high") ? "high" : eff;
+  return tierModelId(/carbon/i.test(model) ? "opus" : "sonnet", capped);
+}
 const DEFAULT_AGY = "gemini-4-neon-medium";
-const QUICK_AGY = "gemini-4-hydrogen-medium"; // quota fallback
 const AGY_FALLBACK_COOLDOWN_H = 5;
 const CODEX_MODEL = "gpt-6.1-sol";
 const CODEX_EFFORTS = EFFORT_ORDER;
@@ -77,13 +88,18 @@ function pickAgyModel(o) {
     const avail = AGY_TIER_EFFORTS[o.tier];
     const eff = avail.includes(want) ? want : avail.filter((e) => EFFORT_ORDER.indexOf(e) <= EFFORT_ORDER.indexOf(want)).pop();
     if (eff !== want) log({ type: "note", agent: "orch", task: o.task, summary: `${o.tier} has no ${want}; using its top effort ${eff}` });
-    model = `gemini-4-${o.tier}-${eff}`;
+    model = tierModelId(o.tier, eff);
   }
-  if (model && /argon/i.test(model)) throw new Error("Argon is banned (user, 2026-12-01): use --tier hydrogen|neon|carbon");
-  if (model) return model;
+  if (model && /argon/i.test(model)) throw new Error("Argon is banned (user, 2026-12-01): use --tier hydrogen|neon|carbon|sonnet|opus");
+  model = model || DEFAULT_AGY;
   const q = readJson(QUOTA, {});
-  if (q.agyFallbackAt && Date.now() - Date.parse(q.agyFallbackAt) < AGY_FALLBACK_COOLDOWN_H * 3600e3) return QUICK_AGY;
-  return DEFAULT_AGY;
+  const cooling = q.agyFallbackAt && Date.now() - Date.parse(q.agyFallbackAt) < AGY_FALLBACK_COOLDOWN_H * 3600e3;
+  if (cooling && isGemini(model) && !o["force-model"]) {
+    const fb = claudeFallbackFor(model);
+    log({ type: "note", agent: "orch", task: o.task, summary: `Gemini quota cooldown: ${model} -> ${fb}` });
+    return fb;
+  }
+  return model;
 }
 
 function runRelay(to, args, runDir) {
@@ -166,11 +182,11 @@ async function dispatch(o) {
     effort = o.tier ? undefined : o.effort;
   }
   let res = await dispatchOnce(o, to, model, effort, 1);
-  if (to === "agy" && res.quotaHit && model === DEFAULT_AGY && !o["force-model"]) {
-    const at = now();
-    writeJson(QUOTA, { agyFallbackAt: at, model: QUICK_AGY, until: new Date(Date.parse(at) + AGY_FALLBACK_COOLDOWN_H * 3600e3).toISOString() });
-    log({ type: "fallback", agent: "agy", task: o.task, tid: o.tid, summary: `Neon quota hit -> ${QUICK_AGY} for ${AGY_FALLBACK_COOLDOWN_H}h` });
-    res = await dispatchOnce(o, to, QUICK_AGY, undefined, 2);
+  if (to === "agy" && res.quotaHit && isGemini(model) && !o["force-model"]) {
+    const at = now(), fb = claudeFallbackFor(model);
+    writeJson(QUOTA, { agyFallbackAt: at, model: fb, until: new Date(Date.parse(at) + AGY_FALLBACK_COOLDOWN_H * 3600e3).toISOString() });
+    log({ type: "fallback", agent: "agy", task: o.task, tid: o.tid, summary: `Gemini quota hit (${model}) -> ${fb}; Gemini skipped for ${AGY_FALLBACK_COOLDOWN_H}h` });
+    res = await dispatchOnce(o, to, fb, undefined, 2);
   }
   setTask(o.tid, { status: res.status === "completed" ? "review" : "failed", run: res.id });
   // Compact report: the orchestrator reads full detail from result.json only if needed.
