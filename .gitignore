@@ -1,0 +1,13 @@
+runs/
+state/
+node_modules/
+briefs/
+handoffs/
+backups/
+*.bak-*
+
+# per-user / private (never publish)
+HANDOFF.md
+.git-private-*/
+bin/preview-hub.mjs
+bin/*.bak-*

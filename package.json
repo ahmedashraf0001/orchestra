@@ -1,0 +1,13 @@
+{
+  "name": "orchestra",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "bin": { "orch": "bin/orch.mjs" },
+  "scripts": {
+    "test": "node --test dashboard/server.test.mjs test/*.test.mjs",
+    "dashboard": "node dashboard/server.mjs",
+    "install-claude": "node bin/install.mjs install",
+    "doctor": "node bin/install.mjs doctor"
+  }
+}
