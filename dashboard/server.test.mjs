@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { agentState, agyFallback, codexItems } from './server.mjs';
 
@@ -80,17 +80,23 @@ test('state exposes explicit model, effort and fallback for all four agents', as
     assert.equal(typeof snapshot.agents[name].model, 'string');
     assert.equal(typeof snapshot.agents[name].effort, 'string');
   }
-  assert.equal(snapshot.agents.codex.effort, 'medium');
+  // Recorded codex effort only exists when local run history has a codex run (fresh clones have none).
+  if (events.some(event => event.agent === 'codex' && event.effort)) assert.equal(snapshot.agents.codex.effort, 'medium');
   assert.equal(typeof snapshot.agents.agy.fallback.active, 'boolean');
   assert.equal(Object.hasOwn(snapshot, 'hand' + 'off'), false);
 });
 
-const events = readFileSync(new URL('../state/events.jsonl', import.meta.url), 'utf8')
-  .trim().split('\n').map(line => JSON.parse(line));
+// These stream tests replay real local runs (state/ + runs/ are per-user and git-ignored).
+// A fresh clone has none, so each test skips unless a completed run of that agent exists locally.
+let events = [];
+try {
+  events = readFileSync(new URL('../state/events.jsonl', import.meta.url), 'utf8')
+    .trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+} catch { /* fresh clone: no local run history */ }
 for (const agent of ['codex', 'agy']) {
-  test(`${agent} stream parses completed real run and cursor does not repeat items`, async () => {
-    const run = events.find(event => event.type === 'end' && event.agent === agent && event.status === 'completed');
-    assert.ok(run, `completed ${agent} run required`);
+  const run = events.find(event => event.type === 'end' && event.agent === agent && event.status === 'completed'
+    && existsSync(new URL(`../runs/${event.id}`, import.meta.url)));
+  test(`${agent} stream parses completed real run and cursor does not repeat items`, { skip: run ? false : `no completed local ${agent} run` }, async () => {
     const response = await fetch(`${base}/api/stream?id=${run.id}`);
     assert.equal(response.status, 200);
     const stream = await response.json();
