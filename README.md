@@ -58,3 +58,7 @@ npm test
 ## Environment
 
 - `CLAUDE_CONFIG_DIR`: Claude Code config dir to install into and read from. Defaults to `~/.claude`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
